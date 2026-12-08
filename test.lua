@@ -1,17 +1,16 @@
 --==================================================================
--- SQL Panel — build 6
+-- SQL Panel — build 8 (complet)
 --==================================================================
-local Players       = game:GetService("Players")
-local RunService    = game:GetService("RunService")
-local UIS           = game:GetService("UserInputService")
-local TweenService  = game:GetService("TweenService")
-local Lighting      = game:GetService("Lighting")
-local Workspace     = game:GetService("Workspace")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local HttpService   = game:GetService("HttpService")
-local CAS           = game:GetService("ContextActionService")
-local VIM           = game:GetService("VirtualInputManager")
-local LP            = Players.LocalPlayer
+local Players            = game:GetService("Players")
+local RunService         = game:GetService("RunService")
+local UIS                = game:GetService("UserInputService")
+local TweenService       = game:GetService("TweenService")
+local Lighting           = game:GetService("Lighting")
+local Workspace          = game:GetService("Workspace")
+local ReplicatedStorage  = game:GetService("ReplicatedStorage")
+local CAS                = game:GetService("ContextActionService")
+local VIM                = game:GetService("VirtualInputManager")
+local LP                 = Players.LocalPlayer
 
 local CONFIG = {
     StaffBaseCFrame = CFrame.new(0, 60, 0),
@@ -101,7 +100,7 @@ corner(titlebar, 13)
 new("Frame", {Size = UDim2.new(1,0,0,13), Position = UDim2.new(0,0,0,25), BackgroundColor3 = C.side, BorderSizePixel = 0}, titlebar)
 new("TextLabel", {Size = UDim2.new(1,-120,1,0), Position = UDim2.new(0,96,0,0), BackgroundTransparency = 1,
     Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.txt,
-    Text = "SQL Panel  —  build 6", TextXAlignment = Enum.TextXAlignment.Left}, titlebar)
+    Text = "SQL Panel  —  build 8", TextXAlignment = Enum.TextXAlignment.Left}, titlebar)
 
 local function light(x, col, cb)
     local b = new("TextButton", {Size = UDim2.fromOffset(12,12), Position = UDim2.fromOffset(x,13),
@@ -206,7 +205,7 @@ local function makeSlider(parent, text, min, max, default, cb)
 end
 
 local function makeLabel(parent, text)
-    return new("TextLabel", {Size = UDim2.new(1,0,0,40), BackgroundTransparency = 1, Font = Enum.Font.Gotham,
+    return new("TextLabel", {Size = UDim2.new(1,0,0,44), BackgroundTransparency = 1, Font = Enum.Font.Gotham,
         TextSize = 11, TextColor3 = C.txtDim, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left,
         Text = text}, parent)
 end
@@ -254,11 +253,10 @@ local state = {
 }
 
 local aim = {
-    on = false, mode = "Caméra", part = "Auto", fovDeg = 28, smooth = 14, predict = 1,
-    projSpeed = 500, holdRMB = false, team = false, walls = true, ff = true, maxDist = 1500,
-    stick = 0.6, shoot = false, shootDelay = 0.12, shootAngle = 1.5, requireTool = false,
-    showFov = true, clickHold = 25, deadzone = 0.35, gravity = 0, headOffset = 0, curve = 1,
-    antiRecoil = true, handBack = true, stateFilter = true, fovScale = false,
+    on = false, mode = "Snap", part = "Auto", fovDeg = 45, smooth = 14, predict = 1,
+    projSpeed = 500, team = false, walls = true, ff = true, maxDist = 1500, stick = 0.6,
+    shootDelay = 0.12, clickHold = 25, deadzone = 0.35, gravity = 0, headOffset = 0, curve = 1,
+    showFov = true, stateFilter = true, fovScale = false, rightClick = false, holdMs = 140,
 }
 
 local function char() return LP.Character end
@@ -329,7 +327,7 @@ keep(RunService.RenderStepped:Connect(function()
     if flyBG then flyBG.CFrame = CFrame.new(r.Position) * (cam.CFrame - cam.CFrame.Position) end
 end))
 
--- Invisibilité (LocalTransparencyModifier, insensible aux scripts du jeu)
+-- Invisibilité
 local invSaved, invConn = {}, nil
 
 local function hideNode(d)
@@ -418,24 +416,41 @@ keep(task.spawn(function()
     while gui.Parent do task.wait(0.06); if state.invisible then pcall(applyInvis) end end
 end))
 
-local godHealth = 1e7
+-- Godmode
+local godHealth = 1e9
+local godConn
 local function godApply()
     local h = hum(); if not h then return end
-    pcall(function() h.MaxHealth = godHealth; h.Health = godHealth; h.BreakJointsOnDeath = false end)
+    pcall(function()
+        h.MaxHealth = godHealth
+        h.Health = godHealth
+        h.BreakJointsOnDeath = false
+        h:ChangeState(Enum.HumanoidStateType.Running)
+    end)
+    if godConn then godConn:Disconnect() end
+    godConn = h.HealthChanged:Connect(function(v)
+        if state.god and v < h.MaxHealth - 0.01 then
+            pcall(function() h.Health = h.MaxHealth end)
+        end
+    end)
 end
-makeToggle(pPlayer, "Godmode (soin forcé)", false, function(v)
+makeToggle(pPlayer, "Godmode (soin instantané)", false, function(v)
     state.god = v
-    if v then godApply(); notify("Godmode ON") else notify("Godmode OFF") end
+    if v then godApply(); notify("Godmode ON") else
+        if godConn then godConn:Disconnect(); godConn = nil end
+        notify("Godmode OFF")
+    end
 end)
 keep(task.spawn(function()
     while gui.Parent do
-        task.wait(0.05)
+        task.wait(0.1)
         if state.god then
             local h = hum()
-            if h and (h.Health < h.MaxHealth or h.MaxHealth ~= godHealth) then godApply() end
+            if h and h.MaxHealth ~= godHealth then godApply() end
         end
     end
 end))
+makeLabel(pPlayer, "Godmode et invisible sont locaux : tu ne meurs plus et tu ne te vois plus sur ton client, mais le serveur te voit normalement. En vue FPS tu es deja invisible pour toi, passe en 3e personne pour verifier l'invisibilite.")
 
 makeToggle(pPlayer, "Anti-AFK", true, function() end)
 keep(LP.Idled:Connect(function()
@@ -457,7 +472,6 @@ makeToggle(pPlayer, "Fullbright", false, function(v)
         Lighting.GlobalShadows = fbSaved[3]; Lighting.FogEnd = fbSaved[4]; Lighting.OutdoorAmbient = fbSaved[5]
     end
 end)
-makeLabel(pPlayer, "Invisible et godmode sont locaux : tu ne te vois plus et tu ne meurs pas sur ton client, mais un serveur autoritaire te voit et peut te tuer.")
 
 makeTitle(pPlayer, "Joueurs du serveur")
 local listScroll = new("ScrollingFrame", {Size = UDim2.new(1,0,0,240), BackgroundTransparency = 1,
@@ -515,7 +529,7 @@ end))
 
 --============================= AIMBOT ==============================
 local pAim = addTab("Aimbot", 1)
-makeTitle(pAim, "Ciblage")
+makeTitle(pAim, "Snap au tir")
 
 local fovCircle = new("Frame", {Size = UDim2.fromOffset(600,600), Position = UDim2.new(0.5,0,0.5,0),
     AnchorPoint = Vector2.new(0.5,0.5), BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false}, aimGui)
@@ -526,18 +540,7 @@ local hud = new("TextLabel", {Size = UDim2.fromOffset(620,18), Position = UDim2.
     AnchorPoint = Vector2.new(0.5,0), BackgroundTransparency = 1, Font = Enum.Font.Code, TextSize = 12,
     TextColor3 = C.gold, TextStrokeTransparency = 0.3, Text = "", Visible = false}, aimGui)
 
-local scriptableActive = false
-local function setScriptable(on)
-    if scriptableActive == on then return end
-    scriptableActive = on
-    local cam = Workspace.CurrentCamera
-    if cam then pcall(function()
-        cam.CameraType = on and Enum.CameraType.Scriptable or Enum.CameraType.Custom
-    end) end
-end
-
-local hookDelta = nil
-local hookOK = false
+local hookDelta, hookOK = nil, false
 if hookmetamethod and getnamecallmethod then
     local oldIndex
     oldIndex = hookmetamethod(game, "__index", function(self, key)
@@ -553,17 +556,30 @@ if hookmetamethod and getnamecallmethod then
     hookOK = true
 end
 
+local scriptableActive = false
+local function setScriptable(on)
+    if scriptableActive == on then return end
+    scriptableActive = on
+    local cam = Workspace.CurrentCamera
+    if cam then pcall(function()
+        cam.CameraType = on and Enum.CameraType.Scriptable or Enum.CameraType.Custom
+    end) end
+end
+
+local getTarget, applySnap, doSnapShot
+local snapTarget, snapUntil = nil, 0
+
 local function syncFovVis() fovCircle.Visible = aim.on and aim.showFov end
 
-local MODES = {"Caméra", "Scriptable", "Hook", "Mixte", "Souris", "Instantané", "Silent"}
+local MODES = {"Snap", "Suivi", "Silent"}
 local modeBtn
 local function setMode(m)
     aim.mode = m
     if modeBtn then modeBtn.Text = "Mode : " .. m end
-    if m ~= "Scriptable" and m ~= "Instantané" then setScriptable(false) end
-    notify("Mode de visée : " .. m)
+    setScriptable(false)
+    notify("Mode : " .. m)
 end
-modeBtn = makeButton(pAim, "Mode : " .. aim.mode, function()
+modeBtn = makeButton(pAim, "Mode : Snap", function()
     local i = table.find(MODES, aim.mode) or 1
     setMode(MODES[(i % #MODES) + 1])
 end)
@@ -576,37 +592,24 @@ partBtn = makeButton(pAim, "Zone visée : Auto", function()
     partBtn.Text = "Zone visée : " .. aim.part
 end)
 
-local function aimOff()
-    aim.on = false
-    hud.Text = ""; hud.Visible = false
-    syncFovVis(); setScriptable(false); hookDelta = nil
-    pcall(function() UIS.MouseBehavior = Enum.MouseBehavior.Default end)
-    notify("Aimbot OFF")
-end
-
 makeToggle(pAim, "Aimbot", false, function(v)
-    if not v then aimOff(); return end
-    aim.on = true; hud.Visible = true; syncFovVis()
-    pcall(function() UIS.MouseBehavior = Enum.MouseBehavior.LockCenter end)
-    notify("Aimbot ON")
+    aim.on = v
+    hud.Visible = v
+    syncFovVis()
+    if not v then hud.Text = ""; setScriptable(false); snapTarget = nil; snapUntil = 0 end
+    notify(v and "Aimbot ON" or "Aimbot OFF")
 end)
 
-makeToggle(pAim, "Rendre la caméra quand pas de cible", true, function(v) aim.handBack = v end)
-makeToggle(pAim, "Trigger bot (tire quand aligné)", false, function(v) aim.shoot = v end)
-makeToggle(pAim, "Viser seulement en clic droit", false, function(v) aim.holdRMB = v end)
+makeToggle(pAim, "Snap aussi au clic droit", false, function(v) aim.rightClick = v end)
 makeToggle(pAim, "Ignorer les coéquipiers", false, function(v) aim.team = v end)
 makeToggle(pAim, "Exiger une ligne de vue", true, function(v) aim.walls = v end)
 makeToggle(pAim, "Ignorer les joueurs sous ForceField", true, function(v) aim.ff = v end)
 makeToggle(pAim, "Ignorer les joueurs à terre / morts", true, function(v) aim.stateFilter = v end)
-makeToggle(pAim, "Anti-recul", true, function(v) aim.antiRecoil = v end)
 makeToggle(pAim, "Afficher le cercle de FOV", true, function(v) aim.showFov = v; syncFovVis() end)
-makeToggle(pAim, "Tirer seulement avec une arme équipée", false, function(v) aim.requireTool = v end)
 makeToggle(pAim, "FOV réduit avec la distance", false, function(v) aim.fovScale = v end)
 
-makeSlider(pAim, "Champ de visée (deg)", 2, 90, 28, function(v) aim.fovDeg = v end)
-makeSlider(pAim, "Douceur (0 = instantané)", 0, 100, 14, function(v) aim.smooth = v end)
-makeSlider(pAim, "Courbe de suivi", 1, 300, 100, function(v) aim.curve = v / 100 end)
-makeSlider(pAim, "Zone morte (deg)", 0, 50, 3, function(v) aim.deadzone = v / 10 end)
+makeSlider(pAim, "Champ de visée (deg)", 2, 120, 45, function(v) aim.fovDeg = v end)
+makeSlider(pAim, "Maintien après le tir (ms)", 0, 500, 140, function(v) aim.holdMs = v end)
 makeSlider(pAim, "Prédiction", 0, 300, 100, function(v) aim.predict = v / 100 end)
 makeSlider(pAim, "Vitesse projectile (studs/s)", 50, 3000, 500, function(v) aim.projSpeed = v end)
 makeSlider(pAim, "Compensation gravité", 0, 300, 0, function(v) aim.gravity = v / 10 end)
@@ -615,33 +618,40 @@ makeSlider(pAim, "Distance max (studs)", 100, 5000, 1500, function(v) aim.maxDis
 makeSlider(pAim, "Maintien de la cible (s)", 0, 200, 60, function(v) aim.stick = v / 100 end)
 makeSlider(pAim, "Délai de tir (ms)", 30, 900, 120, function(v) aim.shootDelay = v / 1000 end)
 makeSlider(pAim, "Durée du clic (ms)", 10, 200, 25, function(v) aim.clickHold = v end)
-makeSlider(pAim, "Seuil de tir (deg)", 1, 40, 15, function(v) aim.shootAngle = v / 10 end)
+makeSlider(pAim, "Douceur du suivi", 0, 100, 14, function(v) aim.smooth = v end)
+makeSlider(pAim, "Courbe du suivi", 1, 300, 100, function(v) aim.curve = v / 100 end)
+makeSlider(pAim, "Zone morte (deg)", 0, 50, 3, function(v) aim.deadzone = v / 10 end)
 
-makeButton(pAim, "Preset RAGE", function()
-    setMode("Instantané")
-    aim.smooth = 0; aim.shootAngle = 3.5; aim.shootDelay = 0.05; aim.fovDeg = 65
-    aim.walls = false; aim.part = "Tête"; partBtn.Text = "Zone visée : Tête"
-    notify("RAGE : snap, FOV 65°, tête")
-end)
 makeButton(pAim, "Preset Sniper Arena", function()
-    setMode("Caméra")
-    aim.smooth = 26; aim.shootAngle = 1.0; aim.shootDelay = 0.30; aim.fovDeg = 10
-    aim.walls = true; aim.part = "Tête"; partBtn.Text = "Zone visée : Tête"
-    aim.gravity = 4; aim.predict = 1.6; aim.handBack = true
-    notify("Sniper Arena : rotation seule, lunette préservée")
+    setMode("Snap")
+    aim.fovDeg = 25; aim.holdMs = 200; aim.gravity = 4; aim.predict = 1.6
+    aim.part = "Tête"; partBtn.Text = "Zone visée : Tête"
+    notify("Sniper : snap tête, gravité 4")
+end)
+makeButton(pAim, "Preset RAGE", function()
+    setMode("Snap")
+    aim.fovDeg = 90; aim.holdMs = 350; aim.part = "Tête"; partBtn.Text = "Zone visée : Tête"
+    aim.walls = false
+    notify("RAGE : FOV 90, maintien 350")
+end)
+makeButton(pAim, "Snap sans tirer (test)", function()
+    local t = getTarget and getTarget()
+    if not t then notify("Aucune cible dans le FOV", true); return end
+    applySnap(t.pos)
+    notify("Snap sur " .. t.plr.Name)
 end)
 makeButton(pAim, "Diagnostic aimbot", function()
     local cam = Workspace.CurrentCamera
-    local okType = pcall(function() cam.CameraType = Enum.CameraType.Scriptable end)
     local before = cam.CFrame
+    pcall(function() cam.CameraType = Enum.CameraType.Scriptable end)
     pcall(function() cam.CFrame = cam.CFrame * CFrame.Angles(0, math.rad(15), 0) end)
     task.wait(0.2)
     local held = (cam.CFrame.LookVector - before.LookVector).Magnitude > 0.05
     pcall(function() cam.CFrame = before; cam.CameraType = Enum.CameraType.Custom end)
-    notify(string.format("VIM:%s hook:%s mmr:%s | Scriptable:%s | CFrame tient:%s",
-        tostring(VIM ~= nil), tostring(hookOK), tostring(mouseRel ~= nil), tostring(okType), tostring(held)))
+    notify(string.format("mmr:%s hook:%s VIM:%s | CFrame tient:%s",
+        tostring(mouseRel ~= nil), tostring(hookOK), tostring(VIM ~= nil), tostring(held)))
 end)
-makeLabel(pAim, "Caméra = ne change que la rotation, garde la position et le zoom du jeu (Sniper Arena). Scriptable = prend toute la caméra, pour les jeux qui écrasent la rotation. Hook = détourne GetMouseDelta si rien d'autre ne tient.")
+makeLabel(pAim, "Snap : rien ne bouge tant que tu ne tires pas. Au clic, la souris saute sur la cible la plus proche du viseur et un tir part. mousemoverel = snap parfait, sinon le hook, sinon la camera.")
 
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -663,19 +673,14 @@ local CANDIDATES = {
     Dynamique = {"Head","UpperTorso","Torso","HumanoidRootPart"},
 }
 
-local function rigParts(c)
-    local out = {}
-    for _, d in ipairs(c:GetDescendants()) do if d:IsA("BasePart") then out[d.Name] = d end end
-    return out
-end
-
 local function aimPoint(plr)
     local c = plr.Character
     if not c then return nil end
     local order = CANDIDATES[aim.part] or CANDIDATES.Auto
     local camPos = Workspace.CurrentCamera.CFrame.Position
     local camLook = Workspace.CurrentCamera.CFrame.LookVector
-    local parts = rigParts(c)
+    local parts = {}
+    for _, d in ipairs(c:GetDescendants()) do if d:IsA("BasePart") then parts[d.Name] = d end end
     local found = {}
     for _, name in ipairs(order) do if parts[name] then found[#found+1] = parts[name] end end
     if #found == 0 then
@@ -756,9 +761,8 @@ local function fovAt(dist)
 end
 
 local locked, lockedAt, switchAt = nil, 0, 0
-local recoilCF, recoilUntil = nil, 0
 
-local function getTarget()
+function getTarget()
     local now = os.clock()
     local best, bestScore
     local function consider(plr, forceFov)
@@ -795,11 +799,19 @@ local function getTarget()
     return best
 end
 
-local function mousePos()
-    local ok, loc = pcall(function() return UIS:GetMouseLocation() end)
-    if ok and loc then return loc end
-    local vp = Workspace.CurrentCamera.ViewportSize
-    return Vector2.new(vp.X / 2, vp.Y / 2)
+function applySnap(pos)
+    local cam = Workspace.CurrentCamera
+    local vp = cam.ViewportSize
+    local sp = cam:WorldToViewportPoint(pos)
+    local dx, dy = sp.X - vp.X / 2, sp.Y - vp.Y / 2
+    if mouseRel then
+        pcall(mouseRel, dx, dy)
+    elseif hookOK then
+        hookDelta = {dx, dy}
+    else
+        setScriptable(true)
+        pcall(function() cam.CFrame = CFrame.lookAt(cam.CFrame.Position, pos) end)
+    end
 end
 
 local lastShot, clickIndex = 0, 0
@@ -807,8 +819,11 @@ local function shoot(screenPos)
     local now = os.clock()
     if now - lastShot < aim.shootDelay then return end
     lastShot = now
-    if aim.antiRecoil then recoilCF = Workspace.CurrentCamera.CFrame; recoilUntil = now + 0.14 end
-    local p = screenPos or mousePos()
+    local p = screenPos
+    if not p then
+        local ok, loc = pcall(function() return UIS:GetMouseLocation() end)
+        p = (ok and loc) or Vector2.new(Workspace.CurrentCamera.ViewportSize.X / 2, Workspace.CurrentCamera.ViewportSize.Y / 2)
+    end
     if m1click then pcall(m1click) end
     if m1press and m1release then
         pcall(m1press)
@@ -828,84 +843,72 @@ local function shoot(screenPos)
     end)
 end
 
+function doSnapShot()
+    local t = getTarget()
+    if not t then return end
+    snapTarget = t
+    snapUntil = os.clock() + (aim.holdMs / 1000)
+    if aim.mode == "Silent" then
+        local sp = Workspace.CurrentCamera:WorldToViewportPoint(t.pos)
+        shoot(Vector2.new(sp.X, sp.Y))
+        return
+    end
+    applySnap(t.pos)
+    task.delay(0.02, function()
+        if snapTarget and snapTarget.plr and snapTarget.plr.Character then shoot() end
+    end)
+end
+
+keep(UIS.InputBegan:Connect(function(input, gp)
+    if gp or not aim.on then return end
+    local ut = input.UserInputType
+    if ut == Enum.UserInputType.MouseButton1 then doSnapShot()
+    elseif ut == Enum.UserInputType.MouseButton2 and aim.rightClick then doSnapShot() end
+end))
+
 RunService:BindToRenderStep("SQLAim", Enum.RenderPriority.Last.Value, function(dt)
     if not aim.on then return end
     local h = hum()
-    if not h or h.Health <= 0 then setScriptable(false); return end
+    if not h or h.Health <= 0 then return end
     local cam = Workspace.CurrentCamera
     if not cam then return end
     local vp = cam.ViewportSize
     local center = Vector2.new(vp.X / 2, vp.Y / 2)
 
-    if UIS.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
-        pcall(function() UIS.MouseBehavior = Enum.MouseBehavior.LockCenter end)
-    end
     if aim.showFov then
-        local rpx = math.tan(math.rad(aim.fovDeg)) / math.tan(math.rad(cam.FieldOfView / 2)) * (vp.Y / 2)
-        fovCircle.Size = UDim2.fromOffset(math.clamp(rpx,4,4000) * 2, math.clamp(rpx,4,4000) * 2)
+        local rpx = math.clamp(math.tan(math.rad(aim.fovDeg)) / math.tan(math.rad(cam.FieldOfView / 2)) * (vp.Y / 2), 4, 4000)
+        fovCircle.Size = UDim2.fromOffset(rpx * 2, rpx * 2)
     end
 
-    if aim.holdRMB and not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
-        hud.Text = ""
-        if aim.mode == "Scriptable" or aim.mode == "Instantané" then setScriptable(false) end
-        return
-    end
+    local now = os.clock()
 
-    local t = getTarget()
-    if not t then
-        hud.Text = "—"
-        if aim.handBack then setScriptable(false) end
-        return
-    end
-
-    if aim.mode == "Scriptable" or aim.mode == "Instantané" then setScriptable(true) end
-
-    local ang = angleOf(t.pos)
-    local dist = (t.pos - cam.CFrame.Position).Magnitude
-    local alpha
-    if aim.smooth <= 0 then alpha = 1
-    else
-        alpha = 1 - math.exp(-dt * (110 / math.max(aim.smooth, 1)))
+    if aim.mode == "Suivi" then
+        local t = getTarget()
+        if not t then hud.Text = "—"; return end
+        local alpha = 1 - math.exp(-dt * (110 / math.max(aim.smooth, 1)))
         alpha = math.clamp(alpha, 0.01, 1) ^ (1 / math.max(aim.curve, 0.01))
+        local sp = cam:WorldToViewportPoint(t.pos)
+        local dx, dy = sp.X - center.X, sp.Y - center.Y
+        if mouseRel then pcall(mouseRel, dx * alpha, dy * alpha)
+        elseif hookOK then hookDelta = {dx * alpha, dy * alpha}
+        else pcall(function() cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, t.pos), alpha) end) end
+        hud.Text = string.format("%s | %d st | %.1f°", t.plr.Name, distTo(t.plr), angleOf(t.pos))
+        return
     end
 
-    local sp = cam:WorldToViewportPoint(t.pos)
-    local dx, dy = sp.X - center.X, sp.Y - center.Y
-
-    if ang > aim.deadzone then
-        if aim.mode == "Instantané" then
-            pcall(function() cam.CFrame = CFrame.lookAt(cam.CFrame.Position, t.pos) end)
-        elseif aim.mode == "Scriptable" then
-            pcall(function() cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, t.pos), alpha) end)
-        elseif aim.mode == "Caméra" then
-            pcall(function()
-                local target = CFrame.lookAt(cam.CFrame.Position, t.pos)
-                local rot = cam.CFrame:Lerp(target, alpha)
-                cam.CFrame = CFrame.new(cam.CFrame.Position) * (rot - rot.Position)
-            end)
-        elseif aim.mode == "Hook" then
-            hookDelta = {dx * alpha, dy * alpha}
-        elseif aim.mode == "Souris" and mouseRel then
-            pcall(mouseRel, dx * alpha, dy * alpha)
-        elseif aim.mode == "Mixte" then
-            if mouseRel then pcall(mouseRel, dx * alpha, dy * alpha) end
-            pcall(function() cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, t.pos), alpha) end)
+    if snapUntil > now and snapTarget and snapTarget.plr.Character then
+        local part = snapTarget.part
+        if part and part.Parent then
+            local pos = predictPos(part)
+            applySnap(pos)
+            hud.Text = string.format("SNAP %s | %d st | %.1f°", snapTarget.plr.Name, distTo(snapTarget.plr), angleOf(pos))
         end
-    end
-
-    if aim.antiRecoil and recoilCF and os.clock() < recoilUntil then
-        pcall(function() cam.CFrame = CFrame.new(cam.CFrame.Position) * (recoilCF - recoilCF.Position) end)
-    end
-
-    local th = t.plr.Character and t.plr.Character:FindFirstChildOfClass("Humanoid")
-    hud.Text = string.format("%s | %d st | %d hp | %.1f° | %s",
-        t.plr.Name, distTo(t.plr), th and math.floor(th.Health) or 0, ang, aim.mode)
-
-    if aim.shoot and ang <= aim.shootAngle then
-        local tool = char() and char():FindFirstChildOfClass("Tool")
-        if ((not aim.requireTool) or tool ~= nil) and ((not aim.walls) or isVisible(t.part)) then
-            if aim.mode == "Silent" then shoot(Vector2.new(sp.X, sp.Y)) else shoot() end
-        end
+    elseif snapUntil > 0 and snapUntil <= now then
+        snapUntil = 0; snapTarget = nil
+        if not mouseRel and not hookOK then setScriptable(false) end
+        hud.Text = ""
+    else
+        hud.Text = "—"
     end
 end)
 
@@ -941,7 +944,7 @@ keep(task.spawn(function()
     while gui.Parent do task.wait(0.15); if state.hitbox then hitboxSet(true) end end
 end))
 
--- Capture du remote de dégâts du jeu
+-- Capture du remote de dégâts
 local cap = {on = false, remote = nil, args = nil, from = nil}
 if hookmetamethod and getnamecallmethod then
     local old
@@ -1008,7 +1011,7 @@ local function killAllRemote()
         for _, plr in ipairs(list) do replay(plr) end
         task.wait(0.08)
     end
-    notify("Kill all envoyé sur " .. #list)
+    notify("Kill all remote sur " .. #list)
 end
 
 local voidBusy = false
@@ -1030,15 +1033,35 @@ local function voidAll(duration)
     notify("Envoi dans le vide")
 end
 
-makeTitle(pCombat, "Kill serveur")
-local statusLbl = makeLabel(pCombat, "Capture : inactive")
+local function killBrickAll()
+    local bricks = {}
+    for _, d in ipairs(Workspace:GetDescendants()) do
+        local n = d.Name:lower()
+        if d:IsA("BasePart") and (n:find("kill", 1, true) or n:find("lava", 1, true)
+            or n:find("death", 1, true) or n:find("dead", 1, true)) then
+            bricks[#bricks+1] = d
+        end
+    end
+    if #bricks == 0 then notify("Aucune kill brick détectée", true); return end
+    task.spawn(function()
+        local t0 = os.clock()
+        while os.clock() - t0 < 2 do
+            local i = 0
+            for _, plr in ipairs(allPlayers()) do
+                local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+                if r then
+                    i += 1
+                    local b = bricks[(i % #bricks) + 1]
+                    r.CFrame = CFrame.new(b.Position + Vector3.new(0, b.Size.Y / 2 + 3, 0))
+                end
+            end
+            RunService.Heartbeat:Wait()
+        end
+    end)
+    notify(#bricks .. " kill brick(s)")
+end
 
-makeToggle(pCombat, "Capturer le remote de dégâts", false, function(v)
-    cap.on = v
-    notify(v and "Capture ON — tire sur un ennemi" or "Capture OFF")
-end)
-makeButton(pCombat, "KILL ALL (remote capturé)", function() killAllRemote() end, C.accent)
-makeButton(pCombat, "KILL ALL (rafale caméra)", function()
+local function killAllRafale()
     local cam = Workspace.CurrentCamera
     task.spawn(function()
         pcall(function() cam.CameraType = Enum.CameraType.Scriptable end)
@@ -1057,13 +1080,27 @@ makeButton(pCombat, "KILL ALL (rafale caméra)", function()
         end
         pcall(function() cam.CameraType = Enum.CameraType.Custom end)
     end)
-    notify("Rafale sur tous les joueurs")
-end, C.accent)
-makeButton(pCombat, "KILL ALL (void)", function() voidAll(2.5) end, C.accent)
-makeButton(pCombat, "KILL ALL (tout combiné)", function()
+    notify("Rafale sur tout le monde")
+end
+
+makeTitle(pCombat, "Kill tout le monde")
+local statusLbl = makeLabel(pCombat, "Capture : inactive")
+
+makeButton(pCombat, "KILL TOUT LE MONDE (1 clic)", function()
     killAllRemote()
-    task.delay(0.3, function() voidAll(2) end)
+    task.delay(0.25, function() killAllRafale() end)
+    task.delay(0.5, function() killBrickAll() end)
+    task.delay(0.8, function() voidAll(2) end)
 end, C.red)
+
+makeToggle(pCombat, "Capturer le remote de dégâts", false, function(v)
+    cap.on = v
+    notify(v and "Capture ON — tire sur un ennemi" or "Capture OFF")
+end)
+makeButton(pCombat, "KILL ALL (remote capturé)", function() killAllRemote() end, C.accent)
+makeButton(pCombat, "KILL ALL (rafale caméra)", function() killAllRafale() end, C.accent)
+makeButton(pCombat, "KILL ALL (kill bricks)", function() killBrickAll() end, C.accent)
+makeButton(pCombat, "KILL ALL (void)", function() voidAll(2.5) end, C.accent)
 
 keep(task.spawn(function()
     while gui.Parent do
@@ -1435,5 +1472,5 @@ LP.CharacterAdded:Connect(function(c)
     if state.god then godApply() end
 end)
 
-notify("SQL Panel build 6 chargé — F1 pour masquer")
-print("[SQL Panel] build 6 — scriptable+capture+invisLTM")
+notify("SQL Panel build 8 chargé — F1 pour masquer")
+print("[SQL Panel] build 8")
