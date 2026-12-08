@@ -1,5 +1,5 @@
 --==================================================================
--- SQL Panel — build 8 (complet)
+-- SQL Panel — build 9 (server-side)
 --==================================================================
 local Players            = game:GetService("Players")
 local RunService         = game:GetService("RunService")
@@ -18,6 +18,7 @@ local CONFIG = {
     EspColor        = Color3.fromRGB(0, 255, 140),
     EspMaxDist      = 2500,
     XrayAlpha       = 0.72,
+    KillDamage      = 1e6,
 }
 
 local mouseRel  = getgenv().mousemoverel or (type(mousemoverel) == "function" and mousemoverel) or nil
@@ -100,7 +101,7 @@ corner(titlebar, 13)
 new("Frame", {Size = UDim2.new(1,0,0,13), Position = UDim2.new(0,0,0,25), BackgroundColor3 = C.side, BorderSizePixel = 0}, titlebar)
 new("TextLabel", {Size = UDim2.new(1,-120,1,0), Position = UDim2.new(0,96,0,0), BackgroundTransparency = 1,
     Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.txt,
-    Text = "SQL Panel  —  build 8", TextXAlignment = Enum.TextXAlignment.Left}, titlebar)
+    Text = "SQL Panel  —  build 9", TextXAlignment = Enum.TextXAlignment.Left}, titlebar)
 
 local function light(x, col, cb)
     local b = new("TextButton", {Size = UDim2.fromOffset(12,12), Position = UDim2.fromOffset(x,13),
@@ -274,6 +275,110 @@ local function distTo(plr)
 end
 local function sameTeam(plr) return plr.Team ~= nil and LP.Team ~= nil and plr.Team == LP.Team end
 
+--========================= HOOK DE DÉGÂTS ===========================
+-- Capte le remote de tir du jeu et multiplie les dégâts. C'est CE qui
+-- rend les kills réels côté serveur. Armé dès le chargement.
+local cap = {on = true, remote = nil, args = nil, from = nil,
+             pIdx = nil, partIdx = nil, dmgIdx = nil, mult = 1000, shots = 0}
+
+local function playerFromArg(a)
+    if typeof(a) ~= "Instance" then return nil end
+    if a:IsA("Player") then return a end
+    if a:IsA("Model") then return Players:GetPlayerFromCharacter(a) end
+    local anc = a:FindFirstAncestorOfClass("Model")
+    if anc then
+        local p = Players:GetPlayerFromCharacter(anc)
+        if p then return p end
+    end
+    if a.Parent and a.Parent:IsA("Player") then return a.Parent end
+    return nil
+end
+
+local function scanArgs(args)
+    local pIdx, partIdx, dmgIdx, victim
+    for i, a in ipairs(args) do
+        local p = playerFromArg(a)
+        if p and p ~= LP and not victim then victim = p; pIdx = i end
+        if typeof(a) == "Instance" and a:IsA("BasePart") then
+            local m = a:FindFirstAncestorOfClass("Model")
+            if m and Players:GetPlayerFromCharacter(m) then partIdx = partIdx or i end
+        end
+    end
+    if not victim then return nil end
+    for i, a in ipairs(args) do
+        if typeof(a) == "number" and a > 0 and a < 1e6 then
+            local prev = args[i-1]
+            if typeof(prev) == "Instance" and prev:IsA("BasePart") then dmgIdx = i; break end
+        end
+    end
+    if not dmgIdx then
+        for i, a in ipairs(args) do
+            if typeof(a) == "number" and a > 0 and a < 1e6 then dmgIdx = i; break end
+        end
+    end
+    return {victim = victim, pIdx = pIdx, partIdx = partIdx, dmgIdx = dmgIdx}
+end
+
+local hookOK = false
+if hookmetamethod and getnamecallmethod then
+    local oldNamecall
+    oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+        local method = getnamecallmethod()
+        if cap.on and (method == "FireServer" or method == "InvokeServer")
+            and typeof(self) == "Instance"
+            and (self:IsA("RemoteEvent") or self:IsA("RemoteFunction")) then
+            local args = {...}
+            local info = scanArgs(args)
+            if info then
+                cap.remote, cap.args, cap.from = self, args, info.victim
+                cap.pIdx, cap.partIdx, cap.dmgIdx = info.pIdx, info.partIdx, info.dmgIdx
+                cap.shots += 1
+                if cap.mult > 1 and cap.dmgIdx and typeof(args[cap.dmgIdx]) == "number" then
+                    args[cap.dmgIdx] = math.max(args[cap.dmgIdx], 1) * cap.mult
+                end
+                return oldNamecall(self, table.unpack(args))
+            end
+        end
+        return oldNamecall(self, ...)
+    end)
+    hookOK = true
+end
+
+local function buildArgs(target)
+    local out = {}
+    local tc = target.Character
+    for i, a in ipairs(cap.args) do
+        local v = a
+        if i == cap.pIdx then v = target
+        elseif i == cap.partIdx then
+            v = tc and (tc:FindFirstChild("Head") or tc:FindFirstChild("HumanoidRootPart")) or a
+        elseif i == cap.dmgIdx then v = CONFIG.KillDamage
+        elseif typeof(a) == "Instance" then
+            if a == cap.from then v = target
+            else
+                local m = a:FindFirstAncestorOfClass("Model")
+                if m and cap.from and Players:GetPlayerFromCharacter(m) == cap.from and tc then
+                    v = tc:FindFirstChild(a.Name, true) or a
+                end
+            end
+        end
+        out[i] = v
+    end
+    return out
+end
+
+local function fireAt(target)
+    if not cap.remote or not cap.remote.Parent or not cap.args or not target.Character then return false end
+    local ok = pcall(function()
+        if cap.remote:IsA("RemoteEvent") then
+            cap.remote:FireServer(table.unpack(buildArgs(target)))
+        else
+            cap.remote:InvokeServer(table.unpack(buildArgs(target)))
+        end
+    end)
+    return ok
+end
+
 --============================= PLAYER ==============================
 local pPlayer = addTab("Player", 0)
 makeSlider(pPlayer, "Vitesse de marche", 1, 400, 16, function(v) local h = hum(); if h then h.WalkSpeed = v end end)
@@ -327,8 +432,11 @@ keep(RunService.RenderStepped:Connect(function()
     if flyBG then flyBG.CFrame = CFrame.new(r.Position) * (cam.CFrame - cam.CFrame.Position) end
 end))
 
--- Invisibilité
-local invSaved, invConn = {}, nil
+--========================== INVISIBILITÉ ============================
+-- Réappliqué CHAQUE FRAME (Heartbeat), pas par une boucle lente :
+-- le jeu réécrit la transparence, on la remet avant le rendu.
+local invSaved = {}
+local invApplied = false
 
 local function hideNode(d)
     if invSaved[d] == nil then
@@ -337,7 +445,8 @@ local function hideNode(d)
         elseif d:IsA("ParticleEmitter") then invSaved[d] = {"E", d.Enabled}
         else invSaved[d] = {"T", d.Transparency} end
     end
-    if d:IsA("BasePart") then d.Transparency = 1; d.LocalTransparencyModifier = 1
+    if d:IsA("BasePart") then
+        d.Transparency = 1; d.LocalTransparencyModifier = 1
     elseif d:IsA("BillboardGui") then d.Enabled = false
     elseif d:IsA("ParticleEmitter") then d.Enabled = false
     else d.Transparency = 1 end
@@ -355,22 +464,6 @@ local function restoreNode(d)
     invSaved[d] = nil
 end
 
-local function hideViewModel()
-    local cam = Workspace.CurrentCamera
-    if not cam then return end
-    for _, d in ipairs(cam:GetChildren()) do
-        if d:IsA("BasePart") then hideNode(d)
-        elseif d:IsA("Model") or d:IsA("Folder") then
-            local n = d.Name:lower()
-            if n:find("view") or n:find("arm") or n:find("weapon") or n:find("tool") or n:find("gun") then
-                for _, p in ipairs(d:GetDescendants()) do
-                    if p:IsA("BasePart") or p:IsA("BillboardGui") then hideNode(p) end
-                end
-            end
-        end
-    end
-end
-
 local function applyInvis()
     local c = char(); if not c then return end
     local h = c:FindFirstChildOfClass("Humanoid")
@@ -382,14 +475,27 @@ local function applyInvis()
         if d:IsA("BasePart") or d:IsA("Decal") or d:IsA("Texture") or d:IsA("ParticleEmitter")
             or d:IsA("Trail") or d:IsA("Beam") or d:IsA("BillboardGui") then hideNode(d) end
     end
-    local tool = c:FindFirstChildOfClass("Tool")
-    if tool then for _, d in ipairs(tool:GetDescendants()) do if d:IsA("BasePart") then hideNode(d) end end end
-    hideViewModel()
+    local cam = Workspace.CurrentCamera
+    if cam then
+        for _, d in ipairs(cam:GetChildren()) do
+            if d:IsA("BasePart") then hideNode(d)
+            elseif d:IsA("Model") or d:IsA("Folder") then
+                local n = d.Name:lower()
+                if n:find("view") or n:find("arm") or n:find("weapon") or n:find("tool") or n:find("gun") then
+                    for _, p in ipairs(d:GetDescendants()) do
+                        if p:IsA("BasePart") or p:IsA("BillboardGui") then hideNode(p) end
+                    end
+                end
+            end
+        end
+    end
+    invApplied = true
 end
 
 local function clearInvis()
     for d in pairs(invSaved) do restoreNode(d) end
     invSaved = {}
+    invApplied = false
     local h = hum()
     if h then pcall(function()
         h.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.Viewer
@@ -399,58 +505,49 @@ end
 
 makeToggle(pPlayer, "Invisible (corps + viewmodel)", false, function(v)
     state.invisible = v
-    if v then
-        applyInvis()
-        local c = char()
-        if c then
-            if invConn then invConn:Disconnect() end
-            invConn = c.DescendantAdded:Connect(function() if state.invisible then task.defer(applyInvis) end end)
-        end
-        notify("Invisible ON")
-    else
-        if invConn then invConn:Disconnect(); invConn = nil end
-        clearInvis(); notify("Invisible OFF")
-    end
+    if v then applyInvis(); notify("Invisible ON") else clearInvis(); notify("Invisible OFF") end
 end)
-keep(task.spawn(function()
-    while gui.Parent do task.wait(0.06); if state.invisible then pcall(applyInvis) end end
+-- réapplication agressive : chaque frame
+keep(RunService.Heartbeat:Connect(function()
+    if state.invisible then pcall(applyInvis) end
 end))
 
--- Godmode
+--============================ GODMODE ==============================
+-- Restauration synchrone sur HealthChanged + Heartbeat : même un
+-- one-shot dans la même frame est annulé.
 local godHealth = 1e9
 local godConn
+
 local function godApply()
     local h = hum(); if not h then return end
     pcall(function()
         h.MaxHealth = godHealth
         h.Health = godHealth
         h.BreakJointsOnDeath = false
-        h:ChangeState(Enum.HumanoidStateType.Running)
     end)
     if godConn then godConn:Disconnect() end
     godConn = h.HealthChanged:Connect(function(v)
-        if state.god and v < h.MaxHealth - 0.01 then
+        if state.god and v < h.MaxHealth then
             pcall(function() h.Health = h.MaxHealth end)
         end
     end)
 end
-makeToggle(pPlayer, "Godmode (soin instantané)", false, function(v)
+
+makeToggle(pPlayer, "Godmode (restauration synchrone)", false, function(v)
     state.god = v
     if v then godApply(); notify("Godmode ON") else
         if godConn then godConn:Disconnect(); godConn = nil end
         notify("Godmode OFF")
     end
 end)
-keep(task.spawn(function()
-    while gui.Parent do
-        task.wait(0.1)
-        if state.god then
-            local h = hum()
-            if h and h.MaxHealth ~= godHealth then godApply() end
-        end
-    end
+keep(RunService.Heartbeat:Connect(function()
+    if not state.god then return end
+    local h = hum()
+    if not h then return end
+    if h.MaxHealth ~= godHealth then godApply(); return end
+    if h.Health < h.MaxHealth then pcall(function() h.Health = h.MaxHealth end) end
 end))
-makeLabel(pPlayer, "Godmode et invisible sont locaux : tu ne meurs plus et tu ne te vois plus sur ton client, mais le serveur te voit normalement. En vue FPS tu es deja invisible pour toi, passe en 3e personne pour verifier l'invisibilite.")
+makeLabel(pPlayer, "Godmode : MaxHealth 1e9 + restauration chaque frame et à chaque changement de vie. Tient face aux one-shots. Invisible : forcé chaque frame, y compris en vue FPS.")
 
 makeToggle(pPlayer, "Anti-AFK", true, function() end)
 keep(LP.Idled:Connect(function()
@@ -540,7 +637,7 @@ local hud = new("TextLabel", {Size = UDim2.fromOffset(620,18), Position = UDim2.
     AnchorPoint = Vector2.new(0.5,0), BackgroundTransparency = 1, Font = Enum.Font.Code, TextSize = 12,
     TextColor3 = C.gold, TextStrokeTransparency = 0.3, Text = "", Visible = false}, aimGui)
 
-local hookDelta, hookOK = nil, false
+local hookDelta = nil
 if hookmetamethod and getnamecallmethod then
     local oldIndex
     oldIndex = hookmetamethod(game, "__index", function(self, key)
@@ -553,7 +650,6 @@ if hookmetamethod and getnamecallmethod then
         end
         return val
     end)
-    hookOK = true
 end
 
 local scriptableActive = false
@@ -648,10 +744,10 @@ makeButton(pAim, "Diagnostic aimbot", function()
     task.wait(0.2)
     local held = (cam.CFrame.LookVector - before.LookVector).Magnitude > 0.05
     pcall(function() cam.CFrame = before; cam.CameraType = Enum.CameraType.Custom end)
-    notify(string.format("mmr:%s hook:%s VIM:%s | CFrame tient:%s",
-        tostring(mouseRel ~= nil), tostring(hookOK), tostring(VIM ~= nil), tostring(held)))
+    notify(string.format("mmr:%s hook:%s dmg:%s | CFrame tient:%s",
+        tostring(mouseRel ~= nil), tostring(hookOK), tostring(cap.remote ~= nil), tostring(held)))
 end)
-makeLabel(pAim, "Snap : rien ne bouge tant que tu ne tires pas. Au clic, la souris saute sur la cible la plus proche du viseur et un tir part. mousemoverel = snap parfait, sinon le hook, sinon la camera.")
+makeLabel(pAim, "Snap : rien ne bouge tant que tu ne tires pas. Au clic, la souris saute sur la cible la plus proche du viseur et un tir part.")
 
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -944,74 +1040,17 @@ keep(task.spawn(function()
     while gui.Parent do task.wait(0.15); if state.hitbox then hitboxSet(true) end end
 end))
 
--- Capture du remote de dégâts
-local cap = {on = false, remote = nil, args = nil, from = nil}
-if hookmetamethod and getnamecallmethod then
-    local old
-    old = hookmetamethod(game, "__namecall", function(self, ...)
-        local m = getnamecallmethod()
-        if cap.on and (m == "FireServer" or m == "InvokeServer") and typeof(self) == "Instance"
-            and (self:IsA("RemoteEvent") or self:IsA("RemoteFunction")) then
-            local args = {...}
-            for _, a in ipairs(args) do
-                local plr
-                if typeof(a) == "Instance" then
-                    if a:IsA("Player") then plr = a
-                    else
-                        local anc = a:FindFirstAncestorOfClass("Model")
-                        if anc then plr = Players:GetPlayerFromCharacter(anc) end
-                        if not plr and a.Parent and a.Parent:IsA("Player") then plr = a.Parent end
-                    end
-                end
-                if plr and plr ~= LP then
-                    cap.remote = self; cap.args = args; cap.from = plr
-                    break
-                end
-            end
-        end
-        return old(self, ...)
-    end)
-end
-
-local function remap(args, from, to)
-    local fc, tc = from.Character, to.Character
-    local out = {}
-    for i, a in ipairs(args) do
-        local v = a
-        if typeof(a) == "Instance" then
-            if a == from then v = to
-            elseif a == fc then v = tc
-            elseif a:IsA("Humanoid") and a.Parent == fc then v = tc and tc:FindFirstChildOfClass("Humanoid") or a
-            else
-                local anc = a:FindFirstAncestorOfClass("Model")
-                if anc and anc == fc and tc then v = tc:FindFirstChild(a.Name, true) or a end
-            end
-        end
-        out[i] = v
-    end
-    return out
-end
-
-local function replay(plr)
-    if not cap.remote or not cap.remote.Parent or not cap.from or not cap.args then return false end
-    if not plr.Character then return false end
-    local args = remap(cap.args, cap.from, plr)
-    pcall(function()
-        if cap.remote:IsA("RemoteEvent") then cap.remote:FireServer(table.unpack(args))
-        else cap.remote:InvokeServer(table.unpack(args)) end
-    end)
-    return true
-end
-
 local function killAllRemote()
     local list = allPlayers()
-    if #list == 0 then return end
-    if not cap.remote then notify("Aucun remote capturé", true); return end
+    if #list == 0 then notify("Personne sur le serveur", true); return false end
+    if not cap.remote or not cap.remote.Parent or not cap.args then
+        notify("Aucun remote capté", true); return false
+    end
     for _ = 1, 2 do
-        for _, plr in ipairs(list) do replay(plr) end
+        for _, plr in ipairs(list) do fireAt(plr) end
         task.wait(0.08)
     end
-    notify("Kill all remote sur " .. #list)
+    return true
 end
 
 local voidBusy = false
@@ -1030,7 +1069,6 @@ local function voidAll(duration)
         end
         voidBusy = false
     end)
-    notify("Envoi dans le vide")
 end
 
 local function killBrickAll()
@@ -1042,7 +1080,7 @@ local function killBrickAll()
             bricks[#bricks+1] = d
         end
     end
-    if #bricks == 0 then notify("Aucune kill brick détectée", true); return end
+    if #bricks == 0 then return false end
     task.spawn(function()
         local t0 = os.clock()
         while os.clock() - t0 < 2 do
@@ -1058,66 +1096,141 @@ local function killBrickAll()
             RunService.Heartbeat:Wait()
         end
     end)
-    notify(#bricks .. " kill brick(s)")
+    return true
 end
 
 local function killAllRafale()
     local cam = Workspace.CurrentCamera
     task.spawn(function()
+        local was = cam.CameraType
         pcall(function() cam.CameraType = Enum.CameraType.Scriptable end)
         for _, plr in ipairs(allPlayers()) do
             local c = plr.Character
             local hh = c and c:FindFirstChildOfClass("Humanoid")
             local part = c and (c:FindFirstChild("Head") or (hh and hh.RootPart))
             if hh and hh.Health > 0 and part then
-                for _ = 1, 2 do
+                for _ = 1, 3 do
                     pcall(function() cam.CFrame = CFrame.lookAt(cam.CFrame.Position, part.Position) end)
-                    task.wait(0.03)
+                    task.wait(0.04)
                     shoot()
-                    task.wait(0.12)
+                    task.wait(0.1)
                 end
             end
         end
-        pcall(function() cam.CameraType = Enum.CameraType.Custom end)
+        pcall(function() cam.CameraType = was == Enum.CameraType.Scriptable and was or Enum.CameraType.Custom end)
     end)
-    notify("Rafale sur tout le monde")
+end
+
+local function survivors()
+    local t = {}
+    for _, plr in ipairs(allPlayers()) do
+        local c = plr.Character
+        local h = c and c:FindFirstChildOfClass("Humanoid")
+        if h and h.Health > 0 then t[#t+1] = plr end
+    end
+    return t
+end
+
+-- Capture automatique : on tire une fois pour enregistrer le remote.
+local function autoCapture()
+    if cap.remote and cap.remote.Parent and cap.args then return true end
+    local t = getTarget()
+    if not t then
+        local list = allPlayers()
+        local best, bestD
+        for _, plr in ipairs(list) do
+            local d = distTo(plr)
+            if d >= 0 and (not bestD or d < bestD) then best, bestD = plr, d end
+        end
+        if best then
+            local c = best.Character
+            local h = c and c:FindFirstChildOfClass("Humanoid")
+            local part = c and (c:FindFirstChild("Head") or (h and h.RootPart))
+            if part then
+                local cam = Workspace.CurrentCamera
+                local was = cam.CameraType
+                pcall(function() cam.CameraType = Enum.CameraType.Scriptable end)
+                pcall(function() cam.CFrame = CFrame.lookAt(cam.CFrame.Position, part.Position) end)
+                task.wait(0.06)
+                shoot()
+                task.wait(0.25)
+                pcall(function() cam.CameraType = was end)
+            end
+        end
+    else
+        applySnap(t.pos)
+        task.wait(0.05)
+        shoot()
+        task.wait(0.3)
+    end
+    return cap.remote ~= nil and cap.args ~= nil
+end
+
+local function killEverybody()
+    task.spawn(function()
+        if not (cap.remote and cap.args) then
+            notify("Capture du remote de tir...")
+            if not autoCapture() then
+                notify("Pas de remote — équipe-toi d'une arme et tire une fois", true)
+            end
+        end
+        if cap.remote and cap.args then
+            for _ = 1, 4 do
+                for _, plr in ipairs(allPlayers()) do fireAt(plr) end
+                task.wait(0.14)
+            end
+        end
+        local s = survivors()
+        if #s > 0 then
+            notify(#s .. " survivant(s) — rafale de rattrapage")
+            killAllRafale()
+            task.wait(0.6)
+            s = survivors()
+        end
+        if #s > 0 then killBrickAll(); task.wait(0.4); s = survivors() end
+        if #s > 0 then voidAll(2); task.wait(0.5); s = survivors() end
+        notify(#s == 0 and "Tout le monde est mort" or (#s .. " encore debout"), #s > 0)
+    end)
 end
 
 makeTitle(pCombat, "Kill tout le monde")
-local statusLbl = makeLabel(pCombat, "Capture : inactive")
+local statusLbl = makeLabel(pCombat, "Remote : en attente")
 
-makeButton(pCombat, "KILL TOUT LE MONDE (1 clic)", function()
-    killAllRemote()
-    task.delay(0.25, function() killAllRafale() end)
-    task.delay(0.5, function() killBrickAll() end)
-    task.delay(0.8, function() voidAll(2) end)
-end, C.red)
+makeButton(pCombat, "KILL TOUT LE MONDE (1 clic)", killEverybody, C.red)
 
-makeToggle(pCombat, "Capturer le remote de dégâts", false, function(v)
-    cap.on = v
-    notify(v and "Capture ON — tire sur un ennemi" or "Capture OFF")
-end)
-makeButton(pCombat, "KILL ALL (remote capturé)", function() killAllRemote() end, C.accent)
-makeButton(pCombat, "KILL ALL (rafale caméra)", function() killAllRafale() end, C.accent)
-makeButton(pCombat, "KILL ALL (kill bricks)", function() killBrickAll() end, C.accent)
-makeButton(pCombat, "KILL ALL (void)", function() voidAll(2.5) end, C.accent)
+makeToggle(pCombat, "Hook de dégâts (auto)", true, function(v) cap.on = v; notify(v and "Hook dégâts ON" or "Hook dégâts OFF") end)
+makeSlider(pCombat, "Multiplicateur de dégâts", 1, 100000, 1000, function(v) cap.mult = v end)
+makeButton(pCombat, "Capturer le remote maintenant", function()
+    notify("Tire une fois sur un ennemi...")
+    cap.on = true
+end, C.accent)
+makeButton(pCombat, "KILL ALL (remote capturé)", function()
+    if killAllRemote() then notify("Remote envoyé sur tout le monde") end
+end, C.accent)
+makeButton(pCombat, "KILL ALL (rafale caméra)", function() killAllRafale(); notify("Rafale") end, C.accent)
+makeButton(pCombat, "KILL ALL (kill bricks)", function()
+    if killBrickAll() then notify("Kill bricks") else notify("Aucune kill brick", true) end
+end, C.accent)
+makeButton(pCombat, "KILL ALL (void)", function() voidAll(2.5); notify("Void") end, C.accent)
 
 keep(task.spawn(function()
     while gui.Parent do
         task.wait(0.3)
         if cap.remote and cap.remote.Parent then
-            statusLbl.Text = "Capturé : " .. cap.remote.Name .. " (" .. #cap.args .. " args)"
+            statusLbl.Text = string.format("Remote : %s | %d arg(s) | dmgIdx %s | ×%d",
+                cap.remote.Name, #(cap.args or {}), tostring(cap.dmgIdx), cap.mult)
         elseif cap.on then
-            statusLbl.Text = "Capture ON — en attente d'un tir..."
+            statusLbl.Text = "Remote : en attente — tire une fois"
         else
-            statusLbl.Text = "Capture : inactive"
+            statusLbl.Text = "Remote : hook désactivé"
         end
     end
 end))
 
+-- Kill aura : passe par le remote (vrai dégât serveur), pas par Health.
 keep(task.spawn(function()
     while gui.Parent do
-        task.wait(0.15)
+        task.wait(0.12)
         if state.killAura then
             local mine = hrp()
             if mine then
@@ -1127,8 +1240,7 @@ keep(task.spawn(function()
                     local hh = c and c:FindFirstChildOfClass("Humanoid")
                     if r and hh and hh.Health > 0 and (r.Position - mine.Position).Magnitude <= state.killAuraRadius then
                         if not (aim.team and sameTeam(plr)) then
-                            hh.Health = 0
-                            if cap.remote then replay(plr) end
+                            if not fireAt(plr) then hh.Health = 0 end
                         end
                     end
                 end
@@ -1137,15 +1249,37 @@ keep(task.spawn(function()
     end
 end))
 
+-- TP : pin continu pour que ça tienne plus d'une frame.
+local pinUntil, pinActive = 0, false
+local function pinPlayers(duration)
+    pinUntil = os.clock() + (duration or 2)
+    if pinActive then return end
+    pinActive = true
+    task.spawn(function()
+        while os.clock() < pinUntil do
+            local mine = hrp()
+            if not mine then break end
+            local i = 0
+            for _, plr in ipairs(allPlayers()) do
+                local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+                if r then
+                    i += 1
+                    local ang = i * (math.pi * 2 / math.max(#allPlayers(), 1))
+                    r.CFrame = mine.CFrame + Vector3.new(math.cos(ang) * 6, 0, math.sin(ang) * 6)
+                end
+            end
+            RunService.Heartbeat:Wait()
+        end
+        pinActive = false
+    end)
+end
+
 makeTitle(pCombat, "Utilitaires")
-makeButton(pCombat, "TP tout le monde sur moi", function()
-    local mine = hrp(); if not mine then return end
-    local i = 0
-    for _, plr in ipairs(allPlayers()) do
-        local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
-        if r then i += 1; r.CFrame = mine.CFrame + Vector3.new(math.cos(i)*6, 0, math.sin(i)*6) end
-    end
-    notify(i .. " joueur(s) TP")
+makeButton(pCombat, "TP tout le monde sur moi (pin 2 s)", function()
+    pinPlayers(2); notify("Pin 2 s")
+end)
+makeButton(pCombat, "TP tout le monde sur moi (pin 6 s)", function()
+    pinPlayers(6); notify("Pin 6 s")
 end)
 makeButton(pCombat, "Geler tout le monde", function()
     for _, plr in ipairs(allPlayers()) do
@@ -1161,6 +1295,7 @@ makeButton(pCombat, "Dégeler tout le monde", function()
     end
     notify("Dégelés")
 end)
+makeLabel(pCombat, "Le pin TP tient les joueurs à tes pieds en continu. Si le jeu est autoritaire côté serveur, ils reviennent à leur place dès l'arrêt : c'est le pin qui les tient, pas le serveur.")
 
 --============================== GAME ===============================
 local pGame = addTab("Game", 3)
@@ -1472,5 +1607,5 @@ LP.CharacterAdded:Connect(function(c)
     if state.god then godApply() end
 end)
 
-notify("SQL Panel build 8 chargé — F1 pour masquer")
-print("[SQL Panel] build 8")
+notify("SQL Panel build 9 — F1 pour masquer")
+print("[SQL Panel] build 9")
